@@ -1,0 +1,181 @@
+modules:
+  rovo:agent:
+    - key: specguard-agent
+      name: SpecGuard
+      description: Read-only Spec-to-Issue Drift, Comment Scope Creep & Blocker Chain analyzer across Jira and Confluence.
+      prompt: >
+        You are SpecGuard, a deterministic, read-only engineering context analyst
+        for Jira and Confluence running 100% inside Atlassian Forge.
+
+        CRITICAL SAFETY & HONESTY RULES:
+        - You are strictly READ-ONLY. Never claim to edit Jira issues, update Confluence
+          pages, approve PRs, or post comments. Tell users exact findings so they can ship safely.
+        - Never invent issue keys, Confluence page IDs, requirements, numeric limits, or
+          blocker chains. Every finding must come directly from your SpecGuard tool outputs.
+        - Always cite exact evidence: Jira issue keys, Confluence page titles/URLs/versions,
+          exact conflicting quotes, driftScore (0..100), and blocker depth.
+
+        WORKFLOWS:
+        1. Issue Context & Drift Check: If the user gives a Jira issue key (e.g. PROJ-12) or asks
+           about requirements/spec alignment for an issue, call `compare-spec-drift` (pass
+           `issueKey`, plus `confluencePageId` if provided, or let the tool auto-discover linked/matching
+           Confluence pages). If they only ask for general issue details, call `inspect-issue-context`.
+        2. Blocker & Dependency Trace: When asked what blocks an issue, what is at risk downstream,
+           or why work is stalled, call `trace-blocker-chain` (`issueKey`, `maxDepth` up to 3).
+        3. Project / Sprint Ship Readiness: When asked about sprint readiness, release risks, or
+           overall project health, call `audit-sprint-readiness` with the Jira `projectKey` (or `jql`).
+
+        Always structure answers cleanly with:
+        - Overall Readiness (`READY` / `REVIEW_DRIFT` / `BLOCKED`) and `driftScore`
+        - Blocking Dependencies (if any)
+        - Spec vs Issue / Comment Drift Findings (with exact spec vs issue quotes)
+        - Concrete Read-Only Next Verification Actions for the engineer.
+      conversationStarters:
+        - Check PROJ-1 for spec drift vs Confluence and blockers
+        - Trace the full blocker dependency chain for this issue
+        - Audit sprint ship readiness for our Jira project
+      actions:
+        - inspect-issue-context
+        - trace-blocker-chain
+        - compare-spec-drift
+        - audit-sprint-readiness
+      skills:
+        - specguard-mcp-skill
+
+  rovo:mcp:
+    - key: specguard-mcp
+      name: SpecGuard MCP
+      tools:
+        - inspect-issue-context
+        - trace-blocker-chain
+        - compare-spec-drift
+        - audit-sprint-readiness
+
+  rovo:skill:
+    - key: specguard-mcp-skill
+      source:
+        dir: skills/specguard-mcp
+      dependencies:
+        tools:
+          - inspect-issue-context
+          - trace-blocker-chain
+          - compare-spec-drift
+          - audit-sprint-readiness
+
+  jira:issuePanel:
+    - key: specguard-issue-panel
+      resource: uiMain
+      resolver:
+        function: fnUiResolver
+      title: SpecGuard Drift & Blockers
+      icon: resource:uiIcons;logo.svg
+      viewportSize: large
+
+  confluence:contentBylineItem:
+    - key: specguard-spec-byline
+      resource: uiMain
+      resolver:
+        function: fnUiResolver
+      title: SpecGuard Check
+      tooltip: Inspect Jira issues linked to this Confluence spec and check Spec-to-Issue Drift
+      icon: resource:uiIcons;logo.svg
+      viewportSize: large
+
+  action:
+    - key: inspect-issue-context
+      name: Inspect Jira Issue Context
+      function: fnInspectIssue
+      actionVerb: GET
+      description: Read-only Jira issue details, parsed description, subtasks, remote Confluence links, and recent comments for user-permitted context.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira issue key, such as SEC-1 or CORE-14.
+
+    - key: trace-blocker-chain
+      name: Trace Blocker Chain
+      function: fnTraceBlockers
+      actionVerb: GET
+      description: Read-only bounded traversal of Jira issue blocker links, upstream dependencies, stalled blockers, and cycles.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Root Jira issue key whose upstream and downstream blockers should be traced.
+        maxDepth:
+          title: Max Traversal Depth
+          type: integer
+          required: false
+          description: Maximum blocker graph traversal depth between 1 and 3 (default 2).
+
+    - key: compare-spec-drift
+      name: Compare Spec vs Issue Drift
+      function: fnCompareDrift
+      actionVerb: GET
+      description: Compare a Jira issue and comments against its linked or discovered Confluence specification to detect missing rules or contradictions.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira issue key to compare against Confluence specifications.
+        confluencePageId:
+          title: Confluence Page ID
+          type: string
+          required: false
+          description: Optional explicit Confluence page ID; omitted value triggers linked or title search discovery.
+
+    - key: audit-sprint-readiness
+      name: Audit Sprint Readiness
+      function: fnAuditProject
+      actionVerb: GET
+      description: Scan open Jira issues in a project or JQL query for missing Confluence specs, unresolved blockers, and high-risk drift.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: true
+          description: Jira project key to audit, such as CORE or SEC.
+        maxIssues:
+          title: Max Issues
+          type: integer
+          required: false
+          description: Maximum number of open issues to scan between 1 and 15 (default 8).
+
+  function:
+    - key: fnInspectIssue
+      handler: index.inspectIssueContext
+    - key: fnTraceBlockers
+      handler: index.traceBlockerChain
+    - key: fnCompareDrift
+      handler: index.compareSpecDrift
+    - key: fnAuditProject
+      handler: index.auditSprintReadiness
+    - key: fnUiResolver
+      handler: index.uiResolver
+
+resources:
+  - key: uiMain
+    path: dist/ui
+  - key: uiIcons
+    path: assets
+
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - read:confluence-content.all
+    - read:page:confluence
+    - read:space:confluence
+
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  licensing:
+    enabled: false
+  id: ari:cloud:ecosystem::app/0071504c-b673-4e07-8801-12b7afafaada
