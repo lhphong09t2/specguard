@@ -24,6 +24,11 @@ modules:
            or why work is stalled, call `trace-blocker-chain` (`issueKey`, `maxDepth` up to 3).
         3. Project / Sprint Ship Readiness: When asked about sprint readiness, release risks, or
            overall project health, call `audit-sprint-readiness` with the Jira `projectKey` (or `jql`).
+        4. Pre-Ship Code / Diff Gate: When an engineer or coding agent provides a code snippet or
+           unified git diff for a Jira issue, ALWAYS call `verify-patch-against-spec` (`issueKey`,
+           `codeSnippetOrDiff`, optional `confluencePageId`) to compile Confluence rules into
+           executable checks and emit `BLOCK_DO_NOT_SHIP`, `WARN_REVIEW_DRIFT`, or `APPROVE_TO_SHIP`
+           with exact `file:line` violations.
 
         Always structure answers cleanly with:
         - Overall Readiness (`READY` / `REVIEW_DRIFT` / `BLOCKED`) and `driftScore`
@@ -34,11 +39,13 @@ modules:
         - Check PROJ-1 for spec drift vs Confluence and blockers
         - Trace the full blocker dependency chain for this issue
         - Audit sprint ship readiness for our Jira project
+        - Run Pre-Ship Patch Gate on PROJ-1 against a git diff
       actions:
         - inspect-issue-context
         - trace-blocker-chain
         - compare-spec-drift
         - audit-sprint-readiness
+        - verify-patch-against-spec
       skills:
         - specguard-mcp-skill
 
@@ -50,6 +57,7 @@ modules:
         - trace-blocker-chain
         - compare-spec-drift
         - audit-sprint-readiness
+        - verify-patch-against-spec
 
   rovo:skill:
     - key: specguard-mcp-skill
@@ -61,6 +69,7 @@ modules:
           - trace-blocker-chain
           - compare-spec-drift
           - audit-sprint-readiness
+          - verify-patch-against-spec
 
   jira:issuePanel:
     - key: specguard-issue-panel
@@ -145,6 +154,28 @@ modules:
           required: false
           description: Maximum number of open issues to scan between 1 and 15 (default 8).
 
+    - key: verify-patch-against-spec
+      name: Verify Code Patch Against Spec
+      function: fnVerifyPatch
+      actionVerb: GET
+      description: Compile Confluence specification clauses into executable invariants and statically verify a code snippet or unified git diff for rule breaches before shipping.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira issue key linked to the Confluence specification.
+        codeSnippetOrDiff:
+          title: Code Snippet or Git Diff
+          type: string
+          required: true
+          description: Unified git diff or code snippet to check against compiled Confluence specification contracts.
+        confluencePageId:
+          title: Confluence Page ID
+          type: string
+          required: false
+          description: Optional explicit Confluence page ID; omitted value discovers linked or matching specs.
+
   function:
     - key: fnInspectIssue
       handler: index.inspectIssueContext
@@ -154,6 +185,8 @@ modules:
       handler: index.compareSpecDrift
     - key: fnAuditProject
       handler: index.auditSprintReadiness
+    - key: fnVerifyPatch
+      handler: index.verifyPatchAgainstSpec
     - key: fnUiResolver
       handler: index.uiResolver
 
@@ -176,6 +209,15 @@ app:
     name: nodejs22.x
     memoryMB: 256
     architecture: arm64
+  rovo:
+    tag: specgrd
+    description: Read-only Confluence spec compiler, drift guard, and pre-ship MCP patch gate.
+    keywords:
+      - specguard
+      - mcp
+      - rovo
+      - patch-gate
+      - confluence
   licensing:
     enabled: false
   id: ari:cloud:ecosystem::app/0071504c-b673-4e07-8801-12b7afafaada

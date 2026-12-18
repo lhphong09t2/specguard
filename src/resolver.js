@@ -5,6 +5,7 @@
 import ResolverPkg from '@forge/resolver';
 import { traceBlockerGraph } from './core/blockerGraph.js';
 import { analyzeSpecDrift } from './core/driftEngine.js';
+import { compileSpecContracts, verifyPatchAgainstSpec } from './core/codeGuard.js';
 import { createAtlassianClient, validatePageId } from './core/atlassianClient.js';
 
 const Resolver = ResolverPkg.default || ResolverPkg;
@@ -27,10 +28,12 @@ export function createUiResolver(deps = {}) {
         confluenceSpecs: specs,
         blockerGraph: graph,
       });
+      const compiledContracts = compileSpecContracts(specs);
       return {
         ok: true,
         mode: 'jira_issue',
         report,
+        compiledContracts,
         blockerGraph: graph,
       };
     } catch (err) {
@@ -57,6 +60,7 @@ export function createUiResolver(deps = {}) {
         });
       }
 
+      const compiledContracts = compileSpecContracts([page]);
       issueComparisons.sort((a, b) => b.driftScore - a.driftScore);
       return {
         ok: true,
@@ -68,12 +72,41 @@ export function createUiResolver(deps = {}) {
           versionNumber: page.versionNumber,
           updatedAt: page.updatedAt,
           clauseCount: page.clauses.length,
+          compiledContractCount: compiledContracts.length,
         },
+        compiledContractCount: compiledContracts.length,
+        compiledContracts,
         matchedCount: issueComparisons.length,
         issueComparisons,
       };
     } catch (err) {
       return { ok: false, mode: 'confluence_spec', error: err?.message || 'Failed to analyze Confluence specification.' };
+    }
+  });
+
+  resolver.define('verifyPatch', async (req) => {
+    try {
+      const issueKey = req?.payload?.issueKey || req?.context?.extension?.issue?.key;
+      const explicitPageId = req?.payload?.confluencePageId ? validatePageId(req.payload.confluencePageId) : null;
+      const codeSnippetOrDiff = String(req?.payload?.codeSnippetOrDiff || '');
+      const issueCtx = await client.fetchIssueContext(issueKey);
+      const [specs, graph] = await Promise.all([
+        client.discoverSpecsForIssue(issueCtx, explicitPageId),
+        traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 2 }),
+      ]);
+      const verification = verifyPatchAgainstSpec({
+        issueContext: issueCtx,
+        confluenceSpecs: specs,
+        blockerGraph: graph,
+        codeSnippetOrDiff,
+      });
+      return {
+        ok: true,
+        mode: 'patch_gate',
+        verification,
+      };
+    } catch (err) {
+      return { ok: false, mode: 'patch_gate', error: err?.message || 'Failed to verify patch against specification.' };
     }
   });
 

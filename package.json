@@ -1,8 +1,8 @@
 {
   "name": "specguard-atlassian-rovo-mcp",
-  "version": "1.0.0",
+  "version": "4.0.0",
   "private": true,
-  "description": "SpecGuard for Jira & Confluence — Read-Only Rovo Agent, Atlassian MCP Server (rovo:mcp), and Issue/Spec Panel detecting Spec-to-Issue Drift & Blocker Chains.",
+  "description": "SpecGuard v4 for Jira & Confluence — Read-Only Rovo Agent, Atlassian MCP Server (rovo:mcp + Pre-Ship Patch Gate), Spec-to-Issue Drift & Blocker Guard.",
   "main": "src/index.js",
   "type": "module",
   "scripts": {

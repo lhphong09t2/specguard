@@ -5,6 +5,7 @@
 
 import { traceBlockerGraph } from '../core/blockerGraph.js';
 import { analyzeSpecDrift } from '../core/driftEngine.js';
+import { verifyPatchAgainstSpec as verifyPatchAgainstSpecCore } from '../core/codeGuard.js';
 import { createAtlassianClient, validatePageId } from '../core/atlassianClient.js';
 
 export function createActionHandlers(deps = {}) {
@@ -129,10 +130,41 @@ export function createActionHandlers(deps = {}) {
     }
   }
 
+  async function verifyPatchAgainstSpec(rawPayload) {
+    try {
+      const payload = rawPayload?.payload && typeof rawPayload.payload === 'object'
+        ? rawPayload.payload
+        : (rawPayload || {});
+      const issueCtx = await client.fetchIssueContext(payload?.issueKey);
+      const explicitPageId = payload?.confluencePageId ? validatePageId(payload.confluencePageId) : null;
+      const [specs, graph] = await Promise.all([
+        client.discoverSpecsForIssue(issueCtx, explicitPageId),
+        traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 2 }),
+      ]);
+      const gate = verifyPatchAgainstSpecCore({
+        issueContext: issueCtx,
+        confluenceSpecs: specs,
+        blockerGraph: graph,
+        codeSnippetOrDiff: payload?.codeSnippetOrDiff,
+      });
+      return {
+        ok: true,
+        ...gate,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        readOnly: true,
+        error: err?.message || 'Unable to verify patch against specification.',
+      };
+    }
+  }
+
   return {
     inspectIssueContext,
     traceBlockerChain,
     compareSpecDrift,
     auditSprintReadiness,
+    verifyPatchAgainstSpec,
   };
 }

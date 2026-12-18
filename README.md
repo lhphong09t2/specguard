@@ -1,8 +1,8 @@
-# SpecGuard — Spec-to-Issue Drift & Blocker Context Guard
+# SpecGuard v4 — Confluence Spec Compiler, Drift Guard & Pre-Ship MCP Patch Gate
 
-**Codegeist 2026 Entry (`Apps for Software Teams` · `Best Agents — Rovo` · `Best App with Atlassian MCP`)**
+**Codegeist 2026 Entry (`Apps for Software Teams` · `Best App with Atlassian MCP` · `Best Agents — Rovo`)**
 
-SpecGuard is a **100% read-only, zero-external-egress Atlassian Forge application** that unifies a **Rovo Agent (`rovo:agent`)**, an **Atlassian MCP Server (`rovo:mcp` + open-source `SKILL.md`)**, a **Jira Issue Panel (`jira:issuePanel`)**, and a **Confluence Spec Byline (`confluence:contentBylineItem`)** so engineering teams catch requirement drift and hidden upstream blocker chains before writing code or shipping a sprint.
+SpecGuard is a **100% read-only, zero-external-egress Atlassian Forge application** that unifies a **Rovo Agent (`rovo:agent`)**, an **Atlassian MCP Server (`rovo:mcp` + `rovo:skill`)**, a **2-Tab Jira Issue Panel (`jira:issuePanel`)** featuring an interactive **Pre-Ship Patch Gate**, and a **Confluence Spec Byline (`confluence:contentBylineItem`)** so developers and AI coding agents catch requirement drift, hidden blocker chains, AND non-compliant code diffs before shipping.
 
 ---
 
@@ -10,17 +10,18 @@ SpecGuard is a **100% read-only, zero-external-egress Atlassian Forge applicatio
 
 ```text
   +---------------------------+        +-----------------------------------+
-  |  Atlassian Rovo Chat      |        |  External MCP Assistants          |
-  |  (@SpecGuard Agent)       |        |  (Claude, Cursor, VS Code, Codex) |
+  |  Atlassian Rovo Chat      |        |  External MCP Coding Agents       |
+  |  (@SpecGuard Agent)       |        |  (Claude Code, Cursor, VS Code)   |
   +-------------+-------------+        +-----------------+-----------------+
-                |                                        |  MCP + SKILL.md
-                +-------------------+--------------------+
+                |                                        |  Atlassian Remote MCP + SKILL.md
+                +-------------------+--------------------+  (https://mcp.atlassian.com/v2/mcp)
                                     v
                 +----------------------------------------+
                 | Atlassian Forge Cloud (nodejs22.x)     |
-                | - rovo:mcp (SpecGuard MCP)             |
-                | - rovo:skill (specguard-mcp/SKILL.md)  |
-                | - jira:issuePanel + confluence:byline  |
+                | - rovo:mcp (SpecGuard MCP — 5 GET tools)
+                | - rovo:skill (skills/specguard-mcp)    |
+                | - jira:issuePanel (2 Tabs + Patch Gate)|
+                | - confluence:contentBylineItem         |
                 +-------------------+--------------------+
                                     |  api.asUser() Read-Only GET
           +-------------------------+-------------------------+
@@ -28,55 +29,99 @@ SpecGuard is a **100% read-only, zero-external-egress Atlassian Forge applicatio
   +-----------------------------+               +-----------------------------+
   | Jira Cloud REST v3          |               | Confluence Cloud REST v2/v1 |
   | Issue ADF + Remote Links +  |               | Page ADF / Storage XHTML +  |
-  | Comments + Blocker Graph    |               | Keyword Spec Discovery      |
+  | Comments + Blocker Graph    |               | Spec-to-Code Compiler       |
   +--------------+--------------+               +--------------+--------------+
                  +----------------------+----------------------+
                                         v
              +----------------------------------------------------+
-             | Deterministic Drift & Blocker Engine               |
+             | Deterministic Drift, Blocker & Patch Gate Engine   |
              | - Unit-normalized numeric checks (5s == 5000ms)    |
-             | - Polarity contradictions (PROHIBITION vs MUTATE)  |
-             | - Comment scope creep & missing requirements       |
+             | - Safe static constant expr evaluator (0 eval)     |
+             | - Polarity contradictions & comment scope creep    |
+             | - NO_MUTATION, NUMERIC_CEILING, CRYPTO_VERIFY gate |
              | - Cycle-safe BFS blocker graph (root + stalled)    |
              +----------------------------------------------------+
 ```
 
 ---
 
-## Why SpecGuard?
+## What's New in SpecGuard v4.0.0 (`Best App with Atlassian MCP`)
 
-1. **Specifications drift silently:** Confluence engineering docs specify strict `MUST` / `NEVER` rules, latency budgets (`<= 5s`), and payload ceilings (`<= 256 KB`), while Jira acceptance criteria miss security controls or late Jira comments propose conflicting overrides (`"bump timeout to 30s"` / `"add POST write route"`).
-2. **Blockers hide upstream:** A ticket looks actionable until an unassigned or stalled upstream dependency `2–3` hops away freezes delivery.
-3. **Deterministic, Verifiable Evidence:** SpecGuard never alters tickets (`0` write scopes), uses zero paid external LLM APIs, and surfaces verbatim side-by-side Spec vs. Issue/Comment quotes, normalized unit deltas, and exact Confluence/Jira citations.
+1. **Dynamic Confluence Spec-to-Code Contract Compiler (`src/core/codeGuard.js`):** Automatically compiles Confluence rules (`read-only endpoints`, `<= 5s` latency ceilings, `<= 256 KB` payload limits, `HMAC-SHA256 before JSON.parse`) into inspectable executable contracts.
+2. **Pre-Ship Patch Gate (`verify-patch-against-spec` MCP Tool + Jira Tab 2):** Coding assistants via MCP or engineers directly inside Jira paste a unified `git diff` or code snippet and get deterministic `BLOCK_DO_NOT_SHIP` / `APPROVE_TO_SHIP` verdicts with safe recursive-descent constant arithmetic evaluation (`30 * 1000 == 30000ms`), `diffFile:diffLine` pinpointing, and exact Confluence citations.
+3. **Closed-Loop Ticket + Code Protection:** Prevents broken overrides hiding in Jira comments or code PRs from ever passing code review silently.
+
+---
+
+## Connect Any Coding Agent via Atlassian MCP
+
+Register SpecGuard's Atlassian-hosted Forge `rovo:mcp` server (`https://mcp.atlassian.com/forge/0071504c-b673-4e07-8801-12b7afafaada`) alongside Atlassian's Remote MCP server (`https://mcp.atlassian.com/v2/mcp`) after enabling **`Expose tools to MCP-compatible apps`** for SpecGuard in Atlassian Admin:
+
+```bash
+claude mcp add --transport http specguard https://mcp.atlassian.com/forge/0071504c-b673-4e07-8801-12b7afafaada
+claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
+claude mcp list
+```
+
+Cursor / VS Code `.mcp.json` configuration:
+
+```json
+{
+  "mcpServers": {
+    "specguard": {
+      "url": "https://mcp.atlassian.com/forge/0071504c-b673-4e07-8801-12b7afafaada"
+    },
+    "atlassian": {
+      "url": "https://mcp.atlassian.com/v2/mcp"
+    }
+  }
+}
+```
+
+Once connected, enable **SpecGuard** in `Atlassian Admin -> Apps -> Connected apps / Atlassian MCP server`, then follow the mandatory 2-step workflow (`compare-spec-drift` -> `verify-patch-against-spec`):
+> *"Use SpecGuard MCP `compare-spec-drift` and `verify-patch-against-spec` for `<ISSUE_KEY>` before we merge this webhook handler diff."*
+
+Sample deterministic JSON output from `verify-patch-against-spec`:
+
+```json
+{
+  "ok": true,
+  "issueKey": "SEC-9",
+  "shipVerdict": "BLOCK_DO_NOT_SHIP",
+  "codeComplianceScore": 40,
+  "hasUnresolvedBlockers": true,
+  "ticketReadinessWarning": null,
+  "codeViolations": [
+    {
+      "ruleType": "NUMERIC_CEILING",
+      "diffFile": "src/routes/status.js",
+      "diffLine": 10,
+      "mismatchDetail": "WEBHOOK_RETRY_TIMEOUT_MS evaluates to 30s (30000 ms), violating Confluence ceiling <= 5s (5000 ms)."
+    }
+  ]
+}
+```
 
 ---
 
 ## Judge 60-Second Verification Fixture
 
-Install SpecGuard onto any Jira + Confluence test site using the public Forge Sharing link on our Devpost submission (or deploy your own clone via Forge CLI) and paste this exact `60`-second fixture to reproduce **`BLOCKED · 86/100 drift`**:
+Install SpecGuard onto any Jira + Confluence test site using the Forge Sharing link on our Devpost submission (or deploy your own clone via Forge CLI) and reproduce both **`BLOCKED · 86/100 drift`** AND **`BLOCK_DO_NOT_SHIP -> APPROVE_TO_SHIP`**:
 
 1. **Create a Confluence Page** titled **`Payments Webhook Gateway v2 Spec`**:
-   - Paste these bullet points:
-     - `Webhook status endpoints MUST remain strictly read-only without POST write handlers.`
-     - `Webhook retry timeout MUST NOT exceed 5s across downstream gateways.`
-     - `Inbound payload limit MUST stay <= 256 KB.`
-     - `Handlers MUST validate HMAC-SHA256 signatures before parsing JSON payloads.`
-2. **Create Blocker Jira Task (`B`):**
-   - Summary: `Provision KMS signing key rotation policy` (leave status `To Do`).
-3. **Create Feature Jira Story (`A`):**
-   - Summary: `Implement Payments Webhook Gateway v2`
-   - Description bullets:
-     - `Webhook status endpoints keep retry timeout <= 5000ms.` *(normalized cleanly against `5s` — zero false positive)*
-     - `Inbound payload limit stays <= 256 KB.` *(intentionally omit `HMAC-SHA256`)*
-   - Link **Web link** -> URL of the Confluence page from Step 1.
-   - Link **Work item** (`is blocked by`) -> Issue `B` from Step 2.
-   - Add a **Comment** on Story `A`:
-     > `Update from sync: Let us bump webhook retry timeout to 30s and enable a POST write route on the status endpoint. Also add mandatory weekly CSV email digest export.`
-4. **Verify All 3 Surfaces Immediately:**
-   - **Jira Issue Panel (`View app actions -> SpecGuard Drift & Blockers`):** Shows **`BLOCKED · 86/100 drift`**, **`CRITICAL` Polarity Contradiction** (`read-only` vs `POST write`), **`HIGH` Threshold Mismatch** (`5s` vs `30s`), **`MEDIUM` Missing Obligation** (`HMAC-SHA256`), **`MEDIUM` Comment Scope Creep** (`weekly CSV`), and active upstream blocker `B`.
-   - **Confluence Spec Page (`SpecGuard Check` byline):** Shows `4 parsed clauses`, Story `A` linked, and `BLOCKED · 86/100`.
-   - **Atlassian Rovo Chat:** Open Rovo -> select **`SpecGuard`** -> ask:
-     `Check <ISSUE_KEY_A> for spec drift vs Confluence and trace blockers.`
+   - `Webhook status endpoints MUST remain strictly read-only without POST write handlers.`
+   - `Webhook retry timeout MUST NOT exceed 5s across downstream gateways.`
+   - `Inbound payload limit MUST stay <= 256 KB.`
+   - `Handlers MUST validate HMAC-SHA256 signatures before parsing JSON payloads.`
+2. **Create Blocker Jira Task (`B`) & Feature Jira Story (`A`):**
+   - Link Story `A` Web Link -> Confluence page, Work item `is blocked by` -> Task `B`.
+   - Story `A` description: `Webhook status endpoints keep retry timeout <= 5000ms.` and `Inbound payload limit stays <= 256 KB.`
+   - Add contradictory comment: `Update from sync: Let us bump webhook retry timeout to 30s and enable a POST write route on the status endpoint. Also add mandatory weekly CSV email digest export.`
+3. **Verify All 4 Surfaces:**
+   - **Jira Issue Panel Tab 1 (`Spec Drift & Blockers`):** Shows **`BLOCKED · 86/100 drift`**, **`4` compiled executable spec guardrails**, `CRITICAL` polarity contradiction, `HIGH` threshold mismatch, `MEDIUM` missing HMAC obligation, `MEDIUM` comment scope creep, and upstream blocker `B`.
+   - **Jira Issue Panel Tab 2 (`Pre-Ship Patch Gate`):** Click **`Load Failing Sample Diff`** -> **`Run Pre-Ship Gate`** (`BLOCK_DO_NOT_SHIP · 0/100` with `diffFile:diffLine` breach cards); click **`Load Compliant Fixed Diff`** -> **`Run Pre-Ship Gate`** (`APPROVE_TO_SHIP · 100/100`, `4/4` contracts passed).
+   - **Confluence Spec Page (`SpecGuard Check` byline):** Shows `4 parsed clauses`, `4 executable contracts`, linked Story `A`, and `BLOCKED · 86/100`.
+   - **Atlassian Rovo Chat / Remote MCP (`verify-patch-against-spec`):** Ask `@SpecGuard` to audit an issue or verify a diff.
 
 ---
 
@@ -84,7 +129,8 @@ Install SpecGuard onto any Jira + Confluence test site using the public Forge Sh
 
 | Tool Key | Input | Output |
 |---|---|---|
-| `compare-spec-drift` | `issueKey`, optional `confluencePageId` | `readinessStatus`, `driftScore (0..100)`, verbatim Spec vs. Issue/Comment evidence cards, citations |
+| `compare-spec-drift` | `issueKey`, optional `confluencePageId` | `readinessStatus`, `driftScore (0..100)`, verbatim Spec vs. Issue/Comment evidence cards |
+| `verify-patch-against-spec` | `issueKey`, `codeSnippetOrDiff`, optional `confluencePageId` | `shipVerdict`, `codeComplianceScore (0..100)`, `hasUnresolvedBlockers`, `ticketReadinessWarning`, `compiledContracts`, `codeViolations` (`diffFile:diffLine`) |
 | `trace-blocker-chain` | `issueKey`, optional `maxDepth (1..3)` | `unresolvedBlockers`, `rootBlockers`, `stalledBlockers`, `cyclesDetected`, `downstreamBlocked` |
 | `inspect-issue-context` | `issueKey` | Normalized ADF Markdown summary/description, remote Confluence links, recent comments |
 | `audit-sprint-readiness` | `projectKey`, optional `maxIssues (1..15)` | Ranked active issues by `driftScore` and unresolved blockers (`READY` / `REVIEW_DRIFT` / `BLOCKED`) |

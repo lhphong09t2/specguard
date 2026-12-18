@@ -22,6 +22,197 @@ async function copyText(text, statusTarget, label) {
   }
 }
 
+const SAMPLE_FAILING_DIFF = [
+  'diff --git a/src/routes/status.js b/src/routes/status.js',
+  '--- a/src/routes/status.js',
+  '+++ b/src/routes/status.js',
+  '@@ -10,4 +10,10 @@',
+  '+const WEBHOOK_RETRY_TIMEOUT_MS = 30 * 1000;',
+  "+const MAX_PAYLOAD_LIMIT = '2mb';",
+  "+router.post('/webhook/status', async (req, res) => {",
+  '+  const body = JSON.parse(req.rawBody);',
+  "+  return res.json({ status: 'ok', retryTimeout: WEBHOOK_RETRY_TIMEOUT_MS, bytes: body?.length });",
+  '+});',
+].join('\n');
+
+const SAMPLE_COMPLIANT_DIFF = [
+  'diff --git a/src/routes/status.js b/src/routes/status.js',
+  '--- a/src/routes/status.js',
+  '+++ b/src/routes/status.js',
+  '@@ -10,4 +10,11 @@',
+  '+const WEBHOOK_RETRY_TIMEOUT_MS = 5000;',
+  '+const MAX_PAYLOAD_BYTES = 256 * 1024;',
+  "+router.get('/webhook/status', async (req, res) => {",
+  "+  if (!verifyHmacSha256(req.rawBody, req.headers['x-hub-signature-256'])) {",
+  "+    return res.status(401).json({ error: 'invalid signature' });",
+  '+  }',
+  '+  const body = JSON.parse(req.rawBody);',
+  "+  return res.json({ status: 'ok', retryTimeout: WEBHOOK_RETRY_TIMEOUT_MS, maxBytes: MAX_PAYLOAD_BYTES, id: body?.id });",
+  '+});',
+].join('\n');
+
+function renderCompiledContractsStrip(contracts = []) {
+  const sec = el('section', 'sg-section sg-contracts-sec');
+  const hdr = el('div', 'sg-contracts-hdr');
+  hdr.append(
+    el('h3', 'sg-section-title', 'Compiled Executable Spec Guardrails'),
+    el('span', 'sg-pill sg-pill--neutral', `${contracts.length} executable rule(s)`)
+  );
+  sec.append(hdr);
+
+  if (!contracts.length) {
+    sec.append(el('p', 'sg-muted', 'No executable Confluence contracts compiled for this issue yet.'));
+    return sec;
+  }
+
+  const grid = el('div', 'sg-contracts-grid');
+  for (const c of contracts) {
+    const chip = el('div', `sg-contract-pill sg-contract-pill--${String(c.severity || 'MEDIUM').toLowerCase()}`);
+    const top = el('div', 'sg-contract-top');
+    top.append(
+      el('span', 'sg-sev-tag', c.severity),
+      el('span', 'sg-contract-type', c.ruleType)
+    );
+    chip.append(top, el('div', 'sg-contract-summary', c.summary));
+    grid.append(chip);
+  }
+  sec.append(grid);
+  return sec;
+}
+
+function renderPatchResult(container, res) {
+  if (!res || !res.ok) {
+    const errBox = el('div', 'sg-verdict-banner sg-verdict-banner--block');
+    errBox.append(
+      el('div', 'sg-verdict-title', 'PATCH CHECK ERROR'),
+      el('div', 'sg-verdict-sub', res?.error || 'Unable to verify patch against specification.')
+    );
+    container.replaceChildren(errBox);
+    return;
+  }
+
+  const v = res.verification;
+  const out = el('div', 'sg-patch-results');
+  const mod = v.shipVerdict === 'APPROVE_TO_SHIP'
+    ? 'approve'
+    : (v.shipVerdict === 'WARN_REVIEW_DRIFT' ? 'warn' : 'block');
+
+  const banner = el('div', `sg-verdict-banner sg-verdict-banner--${mod}`);
+  banner.append(
+    el('div', 'sg-verdict-title', `${v.shipVerdict} · ${v.codeComplianceScore}/100 compliance`),
+    el(
+      'div',
+      'sg-verdict-sub',
+      `${v.compiledContracts.length} compiled contracts · ${v.passedContracts.length} passed · ${v.codeViolations.length} code breach(es) · ${v.analyzedLinesCount} diff line(s) scanned`
+    )
+  );
+  out.append(banner);
+
+  if (v.codeViolations.length === 0 && (v.unresolvedBlockers.length > 0 || v.specDriftScore > 0)) {
+    const note = el(
+      'div',
+      'sg-ticket-note',
+      `Code patch complies with all ${v.compiledContracts.length} compiled Confluence rule(s). Note: Jira issue ${v.issueKey} still has ${v.unresolvedBlockers.length} unresolved blocker(s) and ${v.specDriftScore}/100 ticket drift in Tab 1.`
+    );
+    out.append(note);
+  }
+
+  if (v.codeViolations.length > 0) {
+    const vTitle = el('h3', 'sg-section-title', `Executable Code Breaches (${v.codeViolations.length})`);
+    out.append(vTitle);
+    for (const viol of v.codeViolations) {
+      const card = el('article', 'sg-card sg-card--violation');
+      const cardTop = el('div', 'sg-card-top');
+      cardTop.append(
+        el('span', `sg-sev-badge sg-sev-badge--${String(viol.severity || 'HIGH').toLowerCase()}`, viol.severity),
+        el('span', 'sg-rule-pill', viol.ruleType),
+        el('span', 'sg-loc-pill', `${viol.diffFile}:${viol.diffLine}`)
+      );
+      const codePre = el('pre', 'sg-code-line', viol.codeLine);
+      const detail = el('p', 'sg-viol-detail', viol.mismatchDetail);
+      const specRef = el('div', 'sg-viol-spec', `Spec (${viol.specTitle} · ${viol.specSection}): "${viol.specQuote}"`);
+      const fix = el('div', 'sg-viol-fix', `Suggested Fix: ${viol.suggestedFix}`);
+      card.append(cardTop, el('h4', 'sg-card-title', viol.title), codePre, detail, specRef, fix);
+      out.append(card);
+    }
+  }
+
+  if (v.passedContracts.length > 0) {
+    const passSec = el('div', 'sg-pass-box');
+    passSec.append(el('h3', 'sg-section-title', `Passed Spec Contracts (${v.passedContracts.length})`));
+    const ul = el('ul', 'sg-pass-list');
+    for (const p of v.passedContracts) {
+      const li = el('li', 'sg-pass-item');
+      li.append(
+        el('span', 'sg-pass-check', 'PASS'),
+        el('span', 'sg-pass-text', `${p.ruleType}: ${p.summary}`)
+      );
+      ul.append(li);
+    }
+    passSec.append(ul);
+    out.append(passSec);
+  }
+
+  container.replaceChildren(out);
+}
+
+function renderPatchGateSection(report, pageInput) {
+  const pane = el('div', 'sg-tab-pane sg-hidden');
+  pane.setAttribute('data-pane', 'patch');
+
+  const intro = el(
+    'p',
+    'sg-muted',
+    `Paste a unified git diff or code snippet to verify ${report.issueKey} against live compiled Confluence contracts (100% read-only static gate).`
+  );
+
+  const actions = el('div', 'sg-patch-actions');
+  const failBtn = el('button', 'sg-btn', 'Load Failing Sample Diff');
+  failBtn.type = 'button';
+  const fixBtn = el('button', 'sg-btn', 'Load Compliant Fixed Diff');
+  fixBtn.type = 'button';
+  const runBtn = el('button', 'sg-btn sg-btn-primary', 'Run Pre-Ship Gate');
+  runBtn.type = 'button';
+  actions.append(failBtn, fixBtn, runBtn);
+
+  const diffArea = document.createElement('textarea');
+  diffArea.className = 'sg-input sg-code-input';
+  diffArea.rows = 6;
+  diffArea.spellcheck = false;
+  diffArea.placeholder = 'Paste unified git diff or code snippet here...';
+  diffArea.value = SAMPLE_FAILING_DIFF;
+
+  const resultBox = el('div', 'sg-patch-result-box');
+
+  failBtn.addEventListener('click', () => {
+    diffArea.value = SAMPLE_FAILING_DIFF;
+  });
+  fixBtn.addEventListener('click', () => {
+    diffArea.value = SAMPLE_COMPLIANT_DIFF;
+  });
+  runBtn.addEventListener('click', async () => {
+    runBtn.disabled = true;
+    const orig = runBtn.textContent;
+    runBtn.textContent = 'Verifying Patch...';
+    try {
+      const res = await invoke('verifyPatch', {
+        issueKey: report.issueKey,
+        confluencePageId: pageInput?.value?.trim() || undefined,
+        codeSnippetOrDiff: diffArea.value,
+      });
+      renderPatchResult(resultBox, res);
+    } catch (err) {
+      renderPatchResult(resultBox, { ok: false, error: err?.message || 'Patch verification failed.' });
+    } finally {
+      runBtn.disabled = false;
+      runBtn.textContent = orig;
+    }
+  });
+
+  pane.append(intro, actions, diffArea, resultBox);
+  return pane;
+}
+
 function renderBanner(titleText, subtitleText, status, score) {
   const banner = el('div', `sg-banner is-${status}`);
   const main = el('div', 'sg-banner-main');
@@ -197,6 +388,40 @@ function renderJiraView(data, contextIssueKey, onReload) {
   toolbar.append(pageInput, scanBtn, copyPromptBtn, copyMcpBtn, copyStatus);
   wrap.append(toolbar);
 
+  const contracts = Array.isArray(data.compiledContracts) ? data.compiledContracts : [];
+  const tabs = el('div', 'sg-tabs');
+  tabs.setAttribute('role', 'tablist');
+  const tabDriftBtn = el('button', 'sg-tab sg-tab--active', 'Spec Drift & Blockers');
+  tabDriftBtn.type = 'button';
+  tabDriftBtn.setAttribute('role', 'tab');
+  tabDriftBtn.setAttribute('aria-selected', 'true');
+  tabDriftBtn.setAttribute('data-tab', 'drift');
+
+  const tabPatchBtn = el('button', 'sg-tab', `Pre-Ship Patch Gate (${contracts.length} rules)`);
+  tabPatchBtn.type = 'button';
+  tabPatchBtn.setAttribute('role', 'tab');
+  tabPatchBtn.setAttribute('aria-selected', 'false');
+  tabPatchBtn.setAttribute('data-tab', 'patch');
+
+  tabs.append(tabDriftBtn, tabPatchBtn);
+  wrap.append(tabs);
+
+  const driftPane = el('div', 'sg-tab-pane');
+  driftPane.setAttribute('data-pane', 'drift');
+  const patchPane = renderPatchGateSection(report, pageInput);
+
+  function activateTab(mode) {
+    const isDrift = mode === 'drift';
+    tabDriftBtn.classList.toggle('sg-tab--active', isDrift);
+    tabDriftBtn.setAttribute('aria-selected', String(isDrift));
+    tabPatchBtn.classList.toggle('sg-tab--active', !isDrift);
+    tabPatchBtn.setAttribute('aria-selected', String(!isDrift));
+    driftPane.classList.toggle('sg-hidden', !isDrift);
+    patchPane.classList.toggle('sg-hidden', isDrift);
+  }
+  tabDriftBtn.addEventListener('click', () => activateTab('drift'));
+  tabPatchBtn.addEventListener('click', () => activateTab('patch'));
+
   // Analyzed Confluence specs section
   const specsSec = el('section', 'sg-section');
   const specsHead = el('div', 'sg-section-head');
@@ -217,9 +442,13 @@ function renderJiraView(data, contextIssueKey, onReload) {
       specsSec.append(row);
     }
   }
-  wrap.append(specsSec);
-  wrap.append(renderFindingsSection(report));
-  wrap.append(renderBlockersSection(data.blockerGraph));
+  driftPane.append(
+    renderCompiledContractsStrip(contracts),
+    specsSec,
+    renderFindingsSection(report),
+    renderBlockersSection(data.blockerGraph)
+  );
+  wrap.append(driftPane, patchPane);
 
   return wrap;
 }
@@ -237,7 +466,7 @@ function renderConfluenceView(data) {
   wrap.append(
     renderBanner(
       `SpecGuard: ${page.title}`,
-      `v${page.versionNumber ?? '?'} • ${page.clauseCount} parsed clauses • ${data.matchedCount} linked Jira issue(s)`,
+      `v${page.versionNumber ?? '?'} • ${page.clauseCount} parsed clauses • ${data.compiledContractCount ?? page.compiledContractCount ?? 0} executable contracts • ${data.matchedCount} linked Jira issue(s)`,
       overallStatus,
       maxDrift
     )
