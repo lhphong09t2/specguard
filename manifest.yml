@@ -2,7 +2,7 @@ modules:
   rovo:agent:
     - key: specguard-agent
       name: SpecGuard
-      description: Read-only Spec-to-Issue Drift, Comment Scope Creep & Blocker Chain analyzer across Jira and Confluence.
+      description: Read-only Confluence Spec Compiler, Spec-to-Issue Drift & Blocker Guard, and Pre-Ship MCP Patch Gate across Jira and Confluence.
       prompt: >
         You are SpecGuard, a deterministic, read-only engineering context analyst
         for Jira and Confluence running 100% inside Atlassian Forge.
@@ -23,23 +23,23 @@ modules:
         2. Blocker & Dependency Trace: When asked what blocks an issue, what is at risk downstream,
            or why work is stalled, call `trace-blocker-chain` (`issueKey`, `maxDepth` up to 3).
         3. Project / Sprint Ship Readiness: When asked about sprint readiness, release risks, or
-           overall project health, call `audit-sprint-readiness` with the Jira `projectKey` (or `jql`).
+           overall project health, call `audit-sprint-readiness` with the Jira `projectKey` (`maxIssues` 1..15).
         4. Pre-Ship Code / Diff Gate: When an engineer or coding agent provides a code snippet or
            unified git diff for a Jira issue, ALWAYS call `verify-patch-against-spec` (`issueKey`,
            `codeSnippetOrDiff`, optional `confluencePageId`) to compile Confluence rules into
            executable checks and emit `BLOCK_DO_NOT_SHIP`, `WARN_REVIEW_DRIFT`, or `APPROVE_TO_SHIP`
-           with exact `file:line` violations.
+           with exact `diffFile:diffLine` violations.
 
         Always structure answers cleanly with:
-        - Overall Readiness (`READY` / `REVIEW_DRIFT` / `BLOCKED`) and `driftScore`
-        - Blocking Dependencies (if any)
-        - Spec vs Issue / Comment Drift Findings (with exact spec vs issue quotes)
+        - Verdict / Readiness (`BLOCK_DO_NOT_SHIP` / `WARN_REVIEW_DRIFT` / `APPROVE_TO_SHIP` or `READY` / `REVIEW_DRIFT` / `BLOCKED`) and score (`codeComplianceScore` or `driftScore`)
+        - Blocking Dependencies (`hasUnresolvedBlockers` & `ticketReadinessWarning`)
+        - Line-Level Violations (`diffFile:diffLine`) or Spec vs Issue/Comment Drift quotes
         - Concrete Read-Only Next Verification Actions for the engineer.
       conversationStarters:
-        - Check PROJ-1 for spec drift vs Confluence and blockers
-        - Trace the full blocker dependency chain for this issue
+        - Check this Jira issue for Confluence spec drift and blockers
+        - Trace the full blocker dependency chain and stalled items for this issue
         - Audit sprint ship readiness for our Jira project
-        - Run Pre-Ship Patch Gate on PROJ-1 against a git diff
+        - Run the Pre-Ship Patch Gate on a git diff against this Confluence spec
       actions:
         - inspect-issue-context
         - trace-blocker-chain
@@ -141,7 +141,7 @@ modules:
       name: Audit Sprint Readiness
       function: fnAuditProject
       actionVerb: GET
-      description: Scan open Jira issues in a project or JQL query for missing Confluence specs, unresolved blockers, and high-risk drift.
+      description: Scan active open Jira issues in a project (`projectKey`, bounded `maxIssues` 1..15) for missing Confluence specs, unresolved blockers, and high-risk drift.
       inputs:
         projectKey:
           title: Jira Project Key
@@ -158,7 +158,7 @@ modules:
       name: Verify Code Patch Against Spec
       function: fnVerifyPatch
       actionVerb: GET
-      description: Compile Confluence specification clauses into executable invariants and statically verify a code snippet or unified git diff for rule breaches before shipping.
+      description: Compile Confluence rules (read-only routes, latency/payload/count limits, pre-parse HMAC, no secret logs/unsafe sinks/HTTP/CORS *) and verify a code diff, emitting BLOCK_DO_NOT_SHIP, WARN_REVIEW_DRIFT, or APPROVE_TO_SHIP.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -203,6 +203,7 @@ permissions:
     - read:confluence-content.all
     - read:page:confluence
     - read:space:confluence
+    - search:confluence
 
 app:
   runtime:

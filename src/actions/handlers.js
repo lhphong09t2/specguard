@@ -1,19 +1,37 @@
 /**
  * Action & MCP handlers wired cleanly to manifest keys (`rovo:agent`, `rovo:mcp`, `rovo:skill`).
- * Strictly read-only, bounded, deterministic, and sanitizes unexpected failures.
+ * Strictly read-only, bounded, deterministic, per-invocation isolated, and sanitizes unexpected failures.
  */
 
 import { traceBlockerGraph } from '../core/blockerGraph.js';
 import { analyzeSpecDrift } from '../core/driftEngine.js';
 import { verifyPatchAgainstSpec as verifyPatchAgainstSpecCore } from '../core/codeGuard.js';
-import { createAtlassianClient, validatePageId } from '../core/atlassianClient.js';
+import {
+  createAtlassianClient,
+  mapLimit,
+  resolveConfluencePageId,
+} from '../core/atlassianClient.js';
+
+const INVOCATION_BUDGET_MS = 18000;
+
+function unwrapPayload(rawPayload) {
+  if (rawPayload?.payload && typeof rawPayload.payload === 'object') {
+    return rawPayload.payload;
+  }
+  return rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
+}
 
 export function createActionHandlers(deps = {}) {
-  const client = deps.client || createAtlassianClient(deps);
+  const baseClient = deps.client || createAtlassianClient(deps);
+  const getScopedClient = () => (typeof baseClient.withInvocationScope === 'function'
+    ? baseClient.withInvocationScope()
+    : baseClient);
 
-  async function inspectIssueContext(payload) {
+  async function inspectIssueContext(rawPayload) {
     try {
-      const ctx = await client.fetchIssueContext(payload?.issueKey);
+      const payload = unwrapPayload(rawPayload);
+      const client = getScopedClient();
+      const ctx = await client.fetchIssueContext(payload.issueKey);
       return {
         ok: true,
         readOnly: true,
@@ -28,6 +46,7 @@ export function createActionHandlers(deps = {}) {
         remoteLinks: ctx.remoteLinks,
         description: ctx.descriptionText.slice(0, 3000),
         commentCount: ctx.comments.length,
+        totalComments: ctx.totalComments ?? ctx.comments.length,
         recentComments: ctx.comments.slice(-4).map((c) => ({
           author: c.author,
           updatedAt: c.updatedAt,
@@ -39,11 +58,13 @@ export function createActionHandlers(deps = {}) {
     }
   }
 
-  async function traceBlockerChain(payload) {
+  async function traceBlockerChain(rawPayload) {
     try {
-      const rootCtx = await client.fetchIssueContext(payload?.issueKey);
+      const payload = unwrapPayload(rawPayload);
+      const client = getScopedClient();
+      const rootCtx = await client.fetchIssueContext(payload.issueKey);
       const graph = await traceBlockerGraph(rootCtx.raw, client.fetchIssueRaw, {
-        maxDepth: payload?.maxDepth ?? 2,
+        maxDepth: payload.maxDepth ?? 2,
       });
       return {
         ok: true,
@@ -58,10 +79,13 @@ export function createActionHandlers(deps = {}) {
     }
   }
 
-  async function compareSpecDrift(payload) {
+  async function compareSpecDrift(rawPayload) {
     try {
-      const issueCtx = await client.fetchIssueContext(payload?.issueKey);
-      const explicitPageId = payload?.confluencePageId ? validatePageId(payload.confluencePageId) : null;
+      const payload = unwrapPayload(rawPayload);
+      const client = getScopedClient();
+      const issueCtx = await client.fetchIssueContext(payload.issueKey);
+      const rawPage = String(payload.confluencePageId || '').trim();
+      const explicitPageId = rawPage ? resolveConfluencePageId(rawPage) : null;
       const [specs, graph] = await Promise.all([
         client.discoverSpecsForIssue(issueCtx, explicitPageId),
         traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 2 }),
@@ -69,6 +93,7 @@ export function createActionHandlers(deps = {}) {
       const report = analyzeSpecDrift({
         issueContext: issueCtx,
         confluenceSpecs: specs,
+        inaccessibleSpecs: issueCtx.inaccessibleSpecs || [],
         blockerGraph: graph,
       });
       return {
@@ -81,31 +106,51 @@ export function createActionHandlers(deps = {}) {
     }
   }
 
-  async function auditSprintReadiness(payload) {
+  async function auditSprintReadiness(rawPayload) {
     try {
-      const maxIssues = Math.min(15, Math.max(1, Number.parseInt(payload?.maxIssues ?? 8, 10) || 8));
-      const issues = await client.searchProjectIssues(payload?.projectKey, maxIssues);
-      const issueReports = [];
+      const payload = unwrapPayload(rawPayload);
+      const client = getScopedClient();
+      const rawMax = Number(payload.maxIssues);
+      const maxIssues = Math.min(15, Math.max(1, payload.maxIssues !== undefined && payload.maxIssues !== null && Number.isFinite(rawMax) ? Math.trunc(rawMax) : 8));
+      const issues = await client.searchProjectIssues(payload.projectKey, maxIssues);
+      const deadlineMs = Date.now() + INVOCATION_BUDGET_MS;
 
-      for (const issueCtx of issues) {
-        const specs = await client.discoverSpecsForIssue(issueCtx, null);
-        const graph = await traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 1 });
-        const analysis = analyzeSpecDrift({
-          issueContext: issueCtx,
-          confluenceSpecs: specs,
-          blockerGraph: graph,
-        });
-        issueReports.push({
-          issueKey: analysis.issueKey,
-          summary: analysis.issueSummary,
-          status: analysis.issueStatus,
-          readinessStatus: analysis.readinessStatus,
-          driftScore: analysis.driftScore,
-          specsCount: analysis.specsAnalyzed.length,
-          unresolvedBlockers: analysis.blockerSummary?.unresolvedCount || 0,
-          topFinding: analysis.findings[0] ? `${analysis.findings[0].severity}: ${analysis.findings[0].title}` : 'Aligned',
-        });
-      }
+      const { results: issueReports, partial } = await mapLimit(issues, 4, async (issueCtx) => {
+        try {
+          const [specs, graph] = await Promise.all([
+            client.discoverSpecsForIssue(issueCtx, null),
+            traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 1 }),
+          ]);
+          const analysis = analyzeSpecDrift({
+            issueContext: issueCtx,
+            confluenceSpecs: specs,
+            inaccessibleSpecs: issueCtx.inaccessibleSpecs || [],
+            blockerGraph: graph,
+          });
+          return {
+            issueKey: analysis.issueKey,
+            summary: analysis.issueSummary,
+            status: analysis.issueStatus,
+            readinessStatus: analysis.readinessStatus,
+            driftScore: analysis.driftScore,
+            specsCount: analysis.specsAnalyzed.length,
+            unresolvedBlockers: analysis.blockerSummary?.unresolvedCount || 0,
+            topFinding: analysis.findings[0] ? `${analysis.findings[0].severity}: ${analysis.findings[0].title}` : 'Aligned',
+          };
+        } catch (issueErr) {
+          return {
+            issueKey: issueCtx.key,
+            summary: issueCtx.summary,
+            status: issueCtx.status,
+            readinessStatus: 'REVIEW_DRIFT',
+            driftScore: 0,
+            specsCount: 0,
+            unresolvedBlockers: 0,
+            topFinding: `ERROR: ${issueErr?.message || 'Issue scan failed'}`,
+            error: issueErr?.message || 'Issue scan failed',
+          };
+        }
+      }, deadlineMs);
 
       issueReports.sort((a, b) => b.driftScore - a.driftScore);
       const blockedCount = issueReports.filter((i) => i.readinessStatus === 'BLOCKED').length;
@@ -115,8 +160,9 @@ export function createActionHandlers(deps = {}) {
       return {
         ok: true,
         readOnly: true,
-        projectKey: String(payload?.projectKey || '').trim().toUpperCase(),
+        projectKey: String(payload.projectKey || '').trim().toUpperCase(),
         scannedCount: issueReports.length,
+        partial,
         summaryCounts: {
           blocked: blockedCount,
           reviewDrift: driftCount,
@@ -132,11 +178,11 @@ export function createActionHandlers(deps = {}) {
 
   async function verifyPatchAgainstSpec(rawPayload) {
     try {
-      const payload = rawPayload?.payload && typeof rawPayload.payload === 'object'
-        ? rawPayload.payload
-        : (rawPayload || {});
-      const issueCtx = await client.fetchIssueContext(payload?.issueKey);
-      const explicitPageId = payload?.confluencePageId ? validatePageId(payload.confluencePageId) : null;
+      const payload = unwrapPayload(rawPayload);
+      const client = getScopedClient();
+      const issueCtx = await client.fetchIssueContext(payload.issueKey);
+      const rawPage = String(payload.confluencePageId || '').trim();
+      const explicitPageId = rawPage ? resolveConfluencePageId(rawPage) : null;
       const [specs, graph] = await Promise.all([
         client.discoverSpecsForIssue(issueCtx, explicitPageId),
         traceBlockerGraph(issueCtx.raw, client.fetchIssueRaw, { maxDepth: 2 }),
@@ -144,8 +190,9 @@ export function createActionHandlers(deps = {}) {
       const gate = verifyPatchAgainstSpecCore({
         issueContext: issueCtx,
         confluenceSpecs: specs,
+        inaccessibleSpecs: issueCtx.inaccessibleSpecs || [],
         blockerGraph: graph,
-        codeSnippetOrDiff: payload?.codeSnippetOrDiff,
+        codeSnippetOrDiff: payload.codeSnippetOrDiff,
       });
       return {
         ok: true,

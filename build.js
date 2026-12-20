@@ -57,7 +57,7 @@ async function runBuild() {
 
   // Enforce strict zero-egress, zero inline script/style, and zero secret exposure invariants
   assertCleanDirectory(DIST_UI, [
-    { name: 'NO_EXTERNAL_HTTP_URL', re: /https?:\/\//i },
+    { name: 'NO_EXTERNAL_HTTP_URL', re: /https?:\/\/(?!www\.w3\.org\/2000\/svg\b)/i },
     { name: 'NO_EVAL', re: /\b(?:eval|Function)\s*\(/ },
     { name: 'NO_INLINE_SCRIPT_HANDLER', re: /\son(?:click|load|error|submit)\s*=/i },
   ]);

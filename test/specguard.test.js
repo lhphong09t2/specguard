@@ -336,7 +336,7 @@ test('static security & CSP invariants hold across manifest, UI bundle, and back
   assert.ok(!manifest.includes('external:'));
 
   const appJs = fs.readFileSync(path.join(ROOT, 'dist', 'ui', 'app.js'), 'utf8');
-  assert.ok(!/https?:\/\//i.test(appJs), 'Zero external URLs allowed in dist/ui/app.js');
+  assert.ok(!/https?:\/\/(?!www\.w3\.org\/2000\/svg\b)/i.test(appJs), 'Zero external URLs allowed in dist/ui/app.js');
   assert.ok(!/\bFunction\s*\(/.test(appJs), 'Zero Function constructor allowed in dist/ui/app.js');
 
   const mainUi = fs.readFileSync(path.join(ROOT, 'ui', 'main.js'), 'utf8');
